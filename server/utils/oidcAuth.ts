@@ -19,12 +19,21 @@ import {
   type Pending,
 } from "~/lib/oidc";
 import { failPath } from "~/lib/oidcFlow";
+import {
+  autoSigninAllowed,
+  SSO_GUARD_COOKIE,
+  SSO_GUARD_SECONDS,
+  SSO_HINT_COOKIE,
+  SSO_HINT_SECONDS,
+  ssoCookieOpts,
+} from "~/lib/oidcAuto";
 
 /**
  * 统一登录（Casdoor OIDC）的服务端帮手：配置、站点地址、JWT、本地账号对应。协议部分在 lib/oidc.ts。
  * 路由在 server/api/oidc/*：
- *   GET  /api/oidc/status            登录页用：{ enabled }
+ *   GET  /api/oidc/status            登录页用：{ enabled, auto }（auto = 受信任设备该自动统一登录，见 lib/oidcAuto.ts）
  *   GET  /api/oidc/login?next=/x     跳 Casdoor（state + nonce + PKCE 存在签名的 HttpOnly Cookie 里，10 分钟）
+ *   GET  /api/oidc/login?auto=1      登录页自动发起：先写 60 秒防循环 Cookie
  *   GET  /api/oidc/login?mode=link   （已登录）「绑定统一账号」
  *   GET  /api/oidc/callback          校验后登录（签发和密码登录一样的 JWT）或绑定；浏览器只看到固定代码
  *   GET  /api/oidc/logout            本地退出后（/api/logout 返回 sso: true）跳 Casdoor 退出，再回 /login
@@ -119,9 +128,36 @@ export function oidcIssueToken(event: any, user: { id: number; username: string;
   return token;
 }
 
-/** 详情写日志，浏览器只拿到固定代码。 */
+// ---------- 受信任设备自动统一登录（lib/oidcAuto.ts） ----------
+
+// 和待完成 Cookie 一样按站点地址判断（反代后请求本身是 http，但 book.mmkj.site 是 https）
+const secureReq = (event: any) => Boolean(oidcSiteOrigin(event)?.startsWith("https:"));
+
+/** 前台统一登录成功：记住这个浏览器用过统一登录（30 天）。 */
+export const oidcSetHint = (event: any) =>
+  setCookie(event, SSO_HINT_COOKIE, "1", ssoCookieOpts(SSO_HINT_SECONDS, secureReq(event)));
+
+export const oidcClearHint = (event: any) => deleteCookie(event, SSO_HINT_COOKIE, ssoCookieOpts(0, secureReq(event)));
+
+/** 自动发起前写 60 秒防循环 Cookie。 */
+export const oidcSetGuard = (event: any) =>
+  setCookie(event, SSO_GUARD_COOKIE, "1", ssoCookieOpts(SSO_GUARD_SECONDS, secureReq(event)));
+
+export const oidcHasHint = (event: any) => getCookie(event, SSO_HINT_COOKIE) === "1";
+export const oidcHasGuard = (event: any) => Boolean(getCookie(event, SSO_GUARD_COOKIE));
+
+export const oidcAutoSignin = (event: any) =>
+  autoSigninAllowed({
+    enabled: Boolean(oidcConfig()),
+    hint: oidcHasHint(event),
+    guard: oidcHasGuard(event),
+    loggedIn: oidcTokenUserId(event, true) > 0,
+  });
+
+/** 详情写日志，浏览器只拿到固定代码。前台登录失败时清掉提示，免得下次又自动跳。 */
 export function oidcFail(event: any, code: OidcErrorCode, detail: string, mode: FlowMode = "login") {
   console.warn(`[oidc] ${mode} failed (${code}): ${detail}`);
+  if (mode === "login") oidcClearHint(event);
   return sendRedirect(event, failPath(mode, code), 302);
 }
 

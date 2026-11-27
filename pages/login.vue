@@ -136,8 +136,16 @@ onMounted(async () => {
     navigateTo({ path: "/login", query: {} }, { replace: true });
   }
   doApi
-    .get<{ enabled: boolean }>("api/oidc/status")
-    .then((r) => (oidcEnabled.value = Boolean(r?.enabled)))
+    .get<{ enabled: boolean; auto?: boolean }>("api/oidc/status")
+    .then((r) => {
+      oidcEnabled.value = Boolean(r?.enabled);
+      // 受信任设备（这个浏览器用统一登录进来过）：本地会话过期时直接走统一登录，Casdoor 会话还在就无感回来。
+      // 服务端已判断提示 Cookie / 60 秒防循环；这里再排除登录失败回来的情况。
+      if (r?.auto && typeof oidcError !== "string" && !checkSignIn()) {
+        const next = typeof fromUrl.value === "string" && fromUrl.value.startsWith("/") ? fromUrl.value : "/";
+        window.location.replace(`/api/oidc/login?auto=1&next=${encodeURIComponent(next)}`);
+      }
+    })
     .catch(() => {});
 
   // 校验登录

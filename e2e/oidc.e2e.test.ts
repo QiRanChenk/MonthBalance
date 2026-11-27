@@ -156,6 +156,36 @@ describe.skipIf(!RUN)("统一登录 · 端到端（已构建的服务 + 假 Casd
     expect((await b.api("/api/admin/entry/oidc/status", { Authorization: b.jar.get("Authorization")! })).c).toBe(400);
   });
 
+  it("trusted device: SSO login sets the hint; the login page then auto-starts SSO once, with a guard; logout / failure clear it", async () => {
+    const b = browser();
+    as({ sub: "uuid-1", email: "user1@example.com", email_verified: true });
+    expect((await b.api("/api/oidc/status")).d).toEqual({ enabled: true, auto: false }); // never used SSO: unchanged
+    expect((await b.get(`${B}/api/oidc/login?auto=1&next=/flows`)).headers.get("location")).toBe("/login?callbackUrl=%2Fflows");
+    await b.go(`${B}/api/oidc/login?next=/flows`);
+    expect(b.jar.get("book_sso")).toBe("1");
+    expect((await b.api("/api/oidc/status")).d.auto).toBe(false); // logged in
+    b.jar.delete("Authorization"); // local session expired
+    expect((await b.api("/api/oidc/status")).d.auto).toBe(true);
+    expect(await b.go(`${B}/api/oidc/login?auto=1&next=/budget`)).toBe(`${B}/budget`); // no password, back where it was
+    expect(b.jar.get("book_sso_try")).toBe("1");
+    b.jar.delete("Authorization");
+    expect((await b.api("/api/oidc/status")).d.auto).toBe(false); // guard: no loop within 60s
+    expect((await b.get(`${B}/api/oidc/login?auto=1&next=/x`)).headers.get("location")).toBe("/login?callbackUrl=%2Fx");
+    b.jar.delete("book_sso_try");
+    expect((await b.api("/api/oidc/status")).d.auto).toBe(true);
+    // a failed SSO login clears the hint
+    as({ sub: "uuid-nobody", email: "nobody@example.com" });
+    expect(await b.go(`${B}/api/oidc/login`)).toBe(`${B}/login?oidc_error=no_account`);
+    expect(b.jar.has("book_sso")).toBe(false);
+    // explicit logout clears it too
+    as({ sub: "uuid-1", email: "user1@example.com" });
+    await b.go(`${B}/api/oidc/login`);
+    expect(b.jar.get("book_sso")).toBe("1");
+    expect((await b.api("/api/logout", { Authorization: b.jar.get("Authorization")! })).d).toEqual({ sso: true });
+    expect(b.jar.has("book_sso")).toBe(false);
+    expect((await b.api("/api/oidc/status")).d.auto).toBe(false);
+  });
+
   it("admin console: nothing bound → not_allowed; link / unlink need an admin session", async () => {
     const b = browser();
     as({ sub: "uuid-admin", email: "admin@example.com" });

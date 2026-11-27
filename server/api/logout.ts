@@ -22,6 +22,7 @@ export default defineEventHandler(async (event) => {
   const sso = oidcTokenVia(event) === "oidc" && Boolean(oidcConfig());
 
   deleteCookie(event, "Authorization");
+  oidcClearHint(event); // 显式退出：这个浏览器不再自动统一登录
 
   return success(sso ? { sso: true } : "退出成功");
 });

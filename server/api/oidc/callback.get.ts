@@ -48,6 +48,7 @@ export default defineEventHandler(async (event) => {
         const { user, created } = await oidcMapUser(ident);
         if (created) console.log(`[oidc] 自动创建账号「${user.username}」`);
         oidcIssueToken(event, user);
+        oidcSetHint(event); // 受信任设备：以后本地会话过期时登录页自动走统一登录
         return sendRedirect(event, pending.next, 302);
       }
     }
