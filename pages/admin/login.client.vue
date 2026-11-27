@@ -233,8 +233,15 @@ onMounted(() => {
     navigateTo({ path: "/admin/login", query: {} }, { replace: true });
   }
   doApi
-    .get<{ enabled: boolean }>("api/oidc/status")
-    .then((r) => (oidcEnabled.value = Boolean(r?.enabled)))
+    .get<{ enabled: boolean; auto?: boolean }>("api/oidc/admin/status")
+    .then((r) => {
+      oidcEnabled.value = Boolean(r?.enabled);
+      // 受信任设备（这个浏览器的后台用统一登录进来过）：后台会话过期时直接走统一登录，Casdoor 会话还在就无感回来。
+      // 服务端已判断提示 Cookie / 60 秒防循环；这里再排除登录失败回来的情况。
+      if (r?.auto && typeof err !== "string" && !useCookie("Admin").value) {
+        window.location.replace("/api/oidc/admin/login?auto=1");
+      }
+    })
     .catch(() => {});
 });
 

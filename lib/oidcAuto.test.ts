@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoSigninAllowed, SSO_GUARD_SECONDS, SSO_HINT_SECONDS, ssoCookieOpts, type AutoState } from "./oidcAuto";
+import { ADMIN_SSO_GUARD_COOKIE, ADMIN_SSO_HINT_COOKIE, autoSigninAllowed, SSO_GUARD_COOKIE, SSO_HINT_COOKIE, SSO_GUARD_SECONDS, SSO_HINT_SECONDS, ssoCookieOpts, type AutoState } from "./oidcAuto";
 
 const base: AutoState = { enabled: true, hint: true, guard: false, loggedIn: false };
 
@@ -15,5 +15,9 @@ describe("统一登录 · 受信任设备自动登录", () => {
   it("cookies: HttpOnly, Lax, site-wide, Secure only on https; hint 30 days, guard 60 seconds", () => {
     expect(ssoCookieOpts(SSO_HINT_SECONDS, true)).toEqual({ httpOnly: true, sameSite: "lax", secure: true, path: "/", maxAge: 30 * 86400 });
     expect(ssoCookieOpts(SSO_GUARD_SECONDS, false)).toMatchObject({ secure: false, maxAge: 60 });
+  });
+
+  it("user console and admin console keep separate hint / guard cookies", () => {
+    expect(new Set([SSO_HINT_COOKIE, SSO_GUARD_COOKIE, ADMIN_SSO_HINT_COOKIE, ADMIN_SSO_GUARD_COOKIE]).size).toBe(4);
   });
 });

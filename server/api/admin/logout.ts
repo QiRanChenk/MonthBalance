@@ -23,6 +23,7 @@ export default defineEventHandler(async (event) => {
   const sso = getCookie(event, ADMIN_VIA_COOKIE) === "oidc" && Boolean(oidcConfig());
   deleteCookie(event, "Admin");
   deleteCookie(event, ADMIN_VIA_COOKIE, { path: "/api/admin" });
+  oidcClearHint(event, "admin"); // 显式退出：这个浏览器的后台不再自动统一登录
 
   return success(sso ? { sso: true } : "退出成功");
 });

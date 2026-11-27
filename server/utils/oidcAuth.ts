@@ -20,6 +20,8 @@ import {
 } from "~/lib/oidc";
 import { failPath } from "~/lib/oidcFlow";
 import {
+  ADMIN_SSO_GUARD_COOKIE,
+  ADMIN_SSO_HINT_COOKIE,
   autoSigninAllowed,
   SSO_GUARD_COOKIE,
   SSO_GUARD_SECONDS,
@@ -40,6 +42,8 @@ import {
  *   GET  /api/oidc/link              （已登录）{ enabled, linked, name }
  *   POST /api/oidc/unlink            （已登录）解除绑定
  * 后台（管理员 NUXT_ADMIN_USERNAME，不在 User 表；绑定存在 AdminOidcLink 表）：
+ *   GET  /api/oidc/admin/status           /admin/login 用：{ enabled, auto }（受信任设备自动统一登录）
+ *   GET  /api/oidc/admin/login?auto=1     /admin/login 自动发起：先写 60 秒防循环 Cookie
  *   GET  /api/oidc/admin/login            /admin/login 的「用统一账号登录」：只认已绑定的 sub，成功 = 和密码登录一样的 Admin Cookie
  *   GET  /api/oidc/admin/login?mode=link  （已有后台会话）「绑定统一账号」
  *   GET  /api/oidc/admin/logout           后台退出后（/api/admin/logout 返回 sso: true）退出 Casdoor，再回 /admin/login
@@ -133,31 +137,34 @@ export function oidcIssueToken(event: any, user: { id: number; username: string;
 // 和待完成 Cookie 一样按站点地址判断（反代后请求本身是 http，但 book.mmkj.site 是 https）
 const secureReq = (event: any) => Boolean(oidcSiteOrigin(event)?.startsWith("https:"));
 
-/** 前台统一登录成功：记住这个浏览器用过统一登录（30 天）。 */
-export const oidcSetHint = (event: any) =>
-  setCookie(event, SSO_HINT_COOKIE, "1", ssoCookieOpts(SSO_HINT_SECONDS, secureReq(event)));
+type Side = "user" | "admin";
+const HINT = { user: SSO_HINT_COOKIE, admin: ADMIN_SSO_HINT_COOKIE };
+const GUARD = { user: SSO_GUARD_COOKIE, admin: ADMIN_SSO_GUARD_COOKIE };
 
-export const oidcClearHint = (event: any) => deleteCookie(event, SSO_HINT_COOKIE, ssoCookieOpts(0, secureReq(event)));
+/** 统一登录成功：记住这个浏览器用过统一登录（30 天）。前台 / 后台各一个。 */
+export const oidcSetHint = (event: any, side: Side = "user") =>
+  setCookie(event, HINT[side], "1", ssoCookieOpts(SSO_HINT_SECONDS, secureReq(event)));
+
+export const oidcClearHint = (event: any, side: Side = "user") =>
+  deleteCookie(event, HINT[side], ssoCookieOpts(0, secureReq(event)));
 
 /** 自动发起前写 60 秒防循环 Cookie。 */
-export const oidcSetGuard = (event: any) =>
-  setCookie(event, SSO_GUARD_COOKIE, "1", ssoCookieOpts(SSO_GUARD_SECONDS, secureReq(event)));
+export const oidcSetGuard = (event: any, side: Side = "user") =>
+  setCookie(event, GUARD[side], "1", ssoCookieOpts(SSO_GUARD_SECONDS, secureReq(event)));
 
-export const oidcHasHint = (event: any) => getCookie(event, SSO_HINT_COOKIE) === "1";
-export const oidcHasGuard = (event: any) => Boolean(getCookie(event, SSO_GUARD_COOKIE));
-
-export const oidcAutoSignin = (event: any) =>
+export const oidcAutoSignin = (event: any, side: Side = "user") =>
   autoSigninAllowed({
-    enabled: Boolean(oidcConfig()),
-    hint: oidcHasHint(event),
-    guard: oidcHasGuard(event),
-    loggedIn: oidcTokenUserId(event, true) > 0,
+    enabled: Boolean(oidcConfig()) && (side === "user" || Boolean(oidcAdminToken())),
+    hint: getCookie(event, HINT[side]) === "1",
+    guard: Boolean(getCookie(event, GUARD[side])),
+    loggedIn: side === "user" ? oidcTokenUserId(event, true) > 0 : oidcAdminSession(event, true),
   });
 
-/** 详情写日志，浏览器只拿到固定代码。前台登录失败时清掉提示，免得下次又自动跳。 */
+/** 详情写日志，浏览器只拿到固定代码。登录失败时清掉对应的提示，免得下次又自动跳。 */
 export function oidcFail(event: any, code: OidcErrorCode, detail: string, mode: FlowMode = "login") {
   console.warn(`[oidc] ${mode} failed (${code}): ${detail}`);
   if (mode === "login") oidcClearHint(event);
+  if (mode === "admin-login") oidcClearHint(event, "admin");
   return sendRedirect(event, failPath(mode, code), 302);
 }
 

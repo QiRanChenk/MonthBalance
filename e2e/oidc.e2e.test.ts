@@ -229,6 +229,40 @@ describe.skipIf(!RUN)("统一登录 · 端到端（已构建的服务 + 假 Casd
     expect(new URL(loc).searchParams.get("post_logout_redirect_uri")).toBe(`${B}/admin/login`);
   });
 
+  it("admin trusted device: admin SSO sets its own hint; /admin/login auto-starts once with a guard; logout / failure clear it", async () => {
+    const b = browser();
+    expect((await b.api("/api/oidc/admin/status")).d).toEqual({ enabled: true, auto: false }); // never used SSO: unchanged
+    expect((await b.get(`${B}/api/oidc/admin/login?auto=1`)).headers.get("location")).toBe("/admin/login");
+    await adminPwLogin(b); // password-only admin: no hint
+    expect(b.jar.has("book_admin_sso")).toBe(false);
+    b.jar.delete("Admin");
+    as({ sub: "uuid-admin", email: "admin@example.com" });
+    expect(await b.go(`${B}/api/oidc/admin/login`)).toBe(`${B}/admin/`);
+    expect(b.jar.get("book_admin_sso")).toBe("1");
+    expect(b.jar.has("book_sso")).toBe(false); // the user-console hint is separate
+    expect((await b.api("/api/oidc/admin/status")).d.auto).toBe(false); // has a session
+    expect((await b.api("/api/oidc/status")).d.auto).toBe(false);
+    b.jar.delete("Admin"); // admin session expired
+    expect((await b.api("/api/oidc/admin/status")).d.auto).toBe(true);
+    expect(await b.go(`${B}/api/oidc/admin/login?auto=1`)).toBe(`${B}/admin/`);
+    expect(b.jar.get("book_admin_sso_try")).toBe("1");
+    expect(b.jar.has("Authorization")).toBe(false); // still never a user session
+    b.jar.delete("Admin");
+    expect((await b.api("/api/oidc/admin/status")).d.auto).toBe(false); // guard
+    expect((await b.get(`${B}/api/oidc/admin/login?auto=1`)).headers.get("location")).toBe("/admin/login");
+    b.jar.delete("book_admin_sso_try");
+    // failed admin SSO clears the admin hint
+    as({ sub: "uuid-other" });
+    expect(await b.go(`${B}/api/oidc/admin/login`)).toBe(`${B}/admin/login?oidc_error=not_allowed`);
+    expect(b.jar.has("book_admin_sso")).toBe(false);
+    // explicit logout clears it
+    as({ sub: "uuid-admin" });
+    await b.go(`${B}/api/oidc/admin/login`);
+    expect(b.jar.get("book_admin_sso")).toBe("1");
+    expect((await b.api("/api/admin/logout")).d).toEqual({ sso: true });
+    expect(b.jar.has("book_admin_sso")).toBe(false);
+  });
+
   it("the bound admin sub cannot get into the user console as admin, and user SSO never yields Admin", async () => {
     const b = browser();
     as({ sub: "uuid-admin", email: "admin@example.com" });

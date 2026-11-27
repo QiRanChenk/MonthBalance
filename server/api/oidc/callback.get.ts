@@ -26,6 +26,7 @@ export default defineEventHandler(async (event) => {
         checkAdminLogin(ident, (await oidcAdminLinkRow())?.sub);
         if (!oidcAdminToken()) throw new OidcError("not_configured", "admin account is not configured");
         oidcIssueAdminSession(event);
+        oidcSetHint(event, "admin"); // 受信任设备：后台会话过期时 /admin/login 自动走统一登录
         console.log(`[oidc] 后台管理员用统一账号 ${ident.sub}（${oidcIdName(ident)}）登录`);
         return sendRedirect(event, "/admin/", 302);
       }
